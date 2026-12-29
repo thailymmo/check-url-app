@@ -67,7 +67,9 @@ class MainActivity : ComponentActivity() {
                             .header("User-Agent", "URL-Monitor-Android")
                             .build()
                         client.newCall(request).execute().use { response ->
-                            if (!response.isSuccessful) error("GitHub HTTP ${response.code}")
+                            if (response.code == 404) error("NO_RELEASE")
+                            if (response.code == 403) error("RATE_LIMIT")
+                            if (!response.isSuccessful) error("HTTP_${response.code}")
                             val json = JSONObject(response.body?.string().orEmpty())
                             val tag = json.optString("tag_name").removePrefix("v")
                             val html = json.optString("html_url", RELEASES_PAGE)
@@ -83,8 +85,13 @@ class MainActivity : ComponentActivity() {
                     } else {
                         updateMessage = "Bạn đang dùng phiên bản mới nhất (${BuildConfig.VERSION_NAME})"
                     }
-                }.onFailure {
-                    updateMessage = "Không kiểm tra được cập nhật. Kiểm tra kết nối mạng rồi thử lại."
+                }.onFailure { failure ->
+                    releaseUrl = RELEASES_PAGE
+                    updateMessage = when (failure.message) {
+                        "NO_RELEASE" -> "Chưa có bản phát hành trên GitHub Releases. Bạn vẫn có thể dùng ứng dụng; hãy quay lại kiểm tra sau."
+                        "RATE_LIMIT" -> "GitHub đang giới hạn số lần kiểm tra. Vui lòng thử lại sau ít phút."
+                        else -> "Không kết nối được GitHub hoặc máy chủ đang lỗi. Vui lòng kiểm tra mạng và thử lại."
+                    }
                 }
             }
         }
@@ -148,6 +155,10 @@ class MainActivity : ComponentActivity() {
                                     Button(onClick = {
                                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(releaseUrl)))
                                     }) { Text("Tải bản cập nhật") }
+                                } else if (releaseUrl != null && updateMessage.startsWith("Chưa có bản phát hành")) {
+                                    OutlinedButton(onClick = {
+                                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(releaseUrl)))
+                                    }) { Text("Mở GitHub Releases") }
                                 }
                             }
                         }
