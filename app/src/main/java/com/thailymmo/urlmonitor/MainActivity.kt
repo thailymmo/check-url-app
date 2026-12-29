@@ -1,11 +1,15 @@
 package com.thailymmo.urlmonitor
 
 import android.Manifest
+import android.app.DownloadManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -48,8 +52,13 @@ class MainActivity : ComponentActivity() {
         var deletingItem by remember { mutableStateOf<WatchedUrl?>(null) }
         var running by remember { mutableStateOf(MonitorStore.isRunning(this)) }
         var updateMessage by remember { mutableStateOf("Phiên bản ${BuildConfig.VERSION_NAME}") }
-        var releaseUrl by remember { mutableStateOf<String?>(null) }
+        var apkDownloadUrl by remember { mutableStateOf<String?>(null) }
+        var latestVersion by remember { mutableStateOf<String?>(null) }
         var checkingUpdate by remember { mutableStateOf(false) }
+        var downloadId by remember { mutableStateOf<Long?>(null) }
+        var downloadProgress by remember { mutableStateOf(0) }
+        var downloadMessage by remember { mutableStateOf("") }
+        var downloadedApkUri by remember { mutableStateOf<Uri?>(null) }
         val scope = rememberCoroutineScope()
         val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
@@ -76,27 +85,66 @@ class MainActivity : ComponentActivity() {
                             if (!response.isSuccessful) error("HTTP_${response.code}")
                             val json = JSONObject(response.body?.string().orEmpty())
                             val tag = json.optString("tag_name").removePrefix("v")
-                            val html = json.optString("html_url", RELEASES_PAGE)
-                            tag to html
+                            val assets = json.optJSONArray("assets") ?: org.json.JSONArray()
+                            val apk = (0 until assets.length()).map { assets.optJSONObject(it) }
+                                .firstOrNull { it?.optString("name")?.endsWith(".apk", ignoreCase = true) == true }
+                            val download = apk?.optString("browser_download_url").orEmpty()
+                            if (download.isBlank()) error("NO_APK")
+                            tag to download
                         }
                     }
                 }
                 checkingUpdate = false
-                result.onSuccess { (latest, page) ->
-                    releaseUrl = page
+                result.onSuccess { (latest, download) ->
+                    latestVersion = latest
+                    apkDownloadUrl = download
                     if (isNewerVersion(latest, BuildConfig.VERSION_NAME)) {
-                        updateMessage = "Có bản mới: v$latest — nhấn Tải bản cập nhật"
+                        updateMessage = "Có bản mới: v$latest. Tải APK trực tiếp trong ứng dụng."
                     } else {
                         updateMessage = "Bạn đang dùng phiên bản mới nhất (${BuildConfig.VERSION_NAME})"
                     }
                 }.onFailure { failure ->
-                    releaseUrl = RELEASES_PAGE
+                    apkDownloadUrl = null
                     updateMessage = when (failure.message) {
-                        "NO_RELEASE" -> "Chưa có bản phát hành trên GitHub Releases. Bạn vẫn có thể dùng ứng dụng; hãy quay lại kiểm tra sau."
+                        "NO_RELEASE" -> "Chưa có bản phát hành trên GitHub Releases."
+                        "NO_APK" -> "Release mới chưa đính kèm file APK."
                         "RATE_LIMIT" -> "GitHub đang giới hạn số lần kiểm tra. Vui lòng thử lại sau ít phút."
-                        else -> "Không kết nối được GitHub hoặc máy chủ đang lỗi. Vui lòng kiểm tra mạng và thử lại."
+                        else -> "Không kết nối được GitHub (${failure.message ?: "lỗi không xác định"}). Vui lòng thử lại."
                     }
                 }
+            }
+        }
+
+        LaunchedEffect(downloadId) {
+            val id = downloadId ?: return@LaunchedEffect
+            val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            while (true) {
+                val query = DownloadManager.Query().setFilterById(id)
+                manager.query(query).use { cursor ->
+                    if (cursor != null && cursor.moveToFirst()) {
+                        val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                        val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                        val soFar = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                        if (total > 0) downloadProgress = ((soFar * 100) / total).toInt().coerceIn(0, 100)
+                        if (status == DownloadManager.STATUS_SUCCESSFUL) {
+                            downloadedApkUri = manager.getUriForDownloadedFile(id)
+                            downloadMessage = if (downloadedApkUri != null) "Tải APK hoàn tất." else "Không đọc được file APK đã tải."
+                            downloadId = null
+                            break
+                        }
+                        if (status == DownloadManager.STATUS_FAILED) {
+                            val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+                            downloadMessage = "Tải APK thất bại (mã $reason). Hãy thử lại."
+                            downloadId = null
+                            break
+                        }
+                    } else {
+                        downloadMessage = "Không tìm thấy tác vụ tải xuống."
+                        downloadId = null
+                        break
+                    }
+                }
+                kotlinx.coroutines.delay(500)
             }
         }
 
@@ -154,16 +202,49 @@ class MainActivity : ComponentActivity() {
                             Text("Cập nhật ứng dụng", style = MaterialTheme.typography.titleMedium)
                             Text(updateMessage, style = MaterialTheme.typography.bodySmall)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { checkForUpdate() }, enabled = !checkingUpdate) { Text("Kiểm tra cập nhật") }
-                                if (releaseUrl != null && updateMessage.startsWith("Có bản mới")) {
-                                    Button(onClick = {
-                                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(releaseUrl)))
-                                    }) { Text("Tải bản cập nhật") }
-                                } else if (releaseUrl != null && updateMessage.startsWith("Chưa có bản phát hành")) {
-                                    OutlinedButton(onClick = {
-                                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(releaseUrl)))
-                                    }) { Text("Mở GitHub Releases") }
+                                OutlinedButton(onClick = { checkForUpdate() }, enabled = !checkingUpdate && downloadId == null) {
+                                    Text("Kiểm tra cập nhật")
                                 }
+                                if (apkDownloadUrl != null && latestVersion != null &&
+                                    isNewerVersion(latestVersion!!, BuildConfig.VERSION_NAME) && downloadId == null && downloadedApkUri == null) {
+                                    Button(onClick = {
+                                        val request = DownloadManager.Request(Uri.parse(apkDownloadUrl!!))
+                                            .setTitle("URL Monitor v$latestVersion")
+                                            .setDescription("Đang tải bản cập nhật")
+                                            .setMimeType("application/vnd.android.package-archive")
+                                            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                                            .setAllowedOverMetered(true)
+                                            .setAllowedOverRoaming(true)
+                                            .setDestinationInExternalPublicDir(
+                                                Environment.DIRECTORY_DOWNLOADS, "URL-Monitor-v$latestVersion.apk"
+                                            )
+                                        val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                                        downloadId = manager.enqueue(request)
+                                        downloadProgress = 0
+                                        downloadMessage = "Đang tải bản cập nhật..."
+                                    }) { Text("Tải xuống") }
+                                }
+                                if (downloadedApkUri != null) {
+                                    Button(onClick = {
+                                        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+                                            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                                            downloadMessage = "Hãy cho phép cài ứng dụng không rõ nguồn, quay lại và bấm Cài đặt."
+                                        } else {
+                                            val install = Intent(Intent.ACTION_VIEW).apply {
+                                                setDataAndType(downloadedApkUri, "application/vnd.android.package-archive")
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                            startActivity(install)
+                                        }
+                                    }) { Text("Cài đặt bản cập nhật") }
+                                }
+                            }
+                            if (downloadId != null) {
+                                LinearProgressIndicator(progress = { downloadProgress / 100f }, modifier = Modifier.fillMaxWidth())
+                                Text("$downloadMessage $downloadProgress%", style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (downloadedApkUri != null) {
+                                Text(downloadMessage.ifBlank { "APK đã tải xong. Bấm Cài đặt bản cập nhật." }, style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }
