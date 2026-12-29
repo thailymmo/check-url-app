@@ -1,24 +1,24 @@
 # URL Monitor (Android)
 
-Ứng dụng Android theo dõi nhiều URL. Mỗi lượt kiểm tra:
-- HTTP 404: hủy thông báo đang hiển thị cho URL đó.
-- HTTP status khác 404: gửi/cập nhật thông báo cho URL đó ở mỗi lượt quét.
-- Lỗi DNS, timeout, TLS hoặc mất mạng: lưu lỗi, không coi là 404 và không gửi thông báo thành công.
+Ứng dụng Android theo dõi nhiều URL bằng HTTP GET.
 
-## Build
-Yêu cầu JDK 17 và Gradle 8.9:
+## Chức năng
+- Theo dõi URL mặc định `https://ontops.link/jhvm_1Pkhi` hoặc thêm URL khác.
+- Chu kỳ quét riêng từng URL (10 giây đến 24 giờ).
+- HTTP 404: hủy thông báo tương ứng.
+- HTTP status khác 404: gửi/cập nhật thông báo sau mỗi lần quét.
+- Bật/tắt hoặc xóa URL; chạy nền bằng Foreground Service.
+- Kiểm tra phiên bản mới từ GitHub Releases khi mở ứng dụng và theo yêu cầu.
 
-```bash
-gradle assembleDebug
-```
+## Build APK
+GitHub Actions tự build APK debug mỗi khi push lên `main`. APK nằm trong workflow artifact `url-monitor-debug-apk`.
 
-APK: `app/build/outputs/apk/debug/app-debug.apk`
+Tạo tag dạng `v1.0.0` để workflow build và đính kèm APK vào GitHub Release.
 
-## GitHub Actions
-Push lên `main` sẽ build APK và lưu ở Actions > workflow run > Artifacts. Tạo tag `v1.0.0` để build và đính APK vào GitHub Release.
+## Cài đặt và cập nhật
+APK hiện là bản debug để thử nghiệm. Android yêu cầu người dùng xác nhận cài đặt. Để cập nhật đè lên bản cũ ổn định qua nhiều lần phát hành, cần cấu hình keystore ký APK cố định trong GitHub Actions Secrets; không dùng debug keystore tạm của runner cho bản production.
 
-## Lưu ý vận hành
-- Foreground Service giữ tác vụ kiểm tra khi app ở nền; Android sẽ hiển thị thông báo thường trực của dịch vụ.
-- Chu kỳ tối thiểu 10 giây; Android/OEM có thể trì hoãn do tiết kiệm pin hoặc giới hạn nền.
-- Cần cấp quyền thông báo trên Android 13+.
-- Phiên bản đầu dùng lưu trữ cục bộ, không cần server hay API key.
+## Lưu ý
+- Android 13+ cần cấp quyền thông báo.
+- Tắt tối ưu pin cho ứng dụng nếu muốn chạy nền ổn định. Android/OEM vẫn có thể trì hoãn tác vụ nền.
+- Khoảng thời gian 10 giây là cấu hình ngắn; hệ điều hành có thể giới hạn hoạt động khi thiết bị ngủ.
