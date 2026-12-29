@@ -118,33 +118,35 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(downloadId) {
             val id = downloadId ?: return@LaunchedEffect
             val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            while (true) {
-                val query = DownloadManager.Query().setFilterById(id)
-                manager.query(query).use { cursor ->
+            var finished = false
+            while (!finished) {
+                manager.query(DownloadManager.Query().setFilterById(id)).use { cursor ->
                     if (cursor != null && cursor.moveToFirst()) {
                         val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
                         val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
                         val soFar = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
                         if (total > 0) downloadProgress = ((soFar * 100) / total).toInt().coerceIn(0, 100)
-                        if (status == DownloadManager.STATUS_SUCCESSFUL) {
-                            downloadedApkUri = manager.getUriForDownloadedFile(id)
-                            downloadMessage = if (downloadedApkUri != null) "Tải APK hoàn tất." else "Không đọc được file APK đã tải."
-                            downloadId = null
-                            break
-                        }
-                        if (status == DownloadManager.STATUS_FAILED) {
-                            val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
-                            downloadMessage = "Tải APK thất bại (mã $reason). Hãy thử lại."
-                            downloadId = null
-                            break
+                        when (status) {
+                            DownloadManager.STATUS_SUCCESSFUL -> {
+                                downloadedApkUri = manager.getUriForDownloadedFile(id)
+                                downloadMessage = if (downloadedApkUri != null) "Tải APK hoàn tất." else "Không đọc được file APK đã tải."
+                                downloadId = null
+                                finished = true
+                            }
+                            DownloadManager.STATUS_FAILED -> {
+                                val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+                                downloadMessage = "Tải APK thất bại (mã $reason). Hãy thử lại."
+                                downloadId = null
+                                finished = true
+                            }
                         }
                     } else {
                         downloadMessage = "Không tìm thấy tác vụ tải xuống."
                         downloadId = null
-                        break
+                        finished = true
                     }
                 }
-                kotlinx.coroutines.delay(500)
+                if (!finished) kotlinx.coroutines.delay(500)
             }
         }
 
