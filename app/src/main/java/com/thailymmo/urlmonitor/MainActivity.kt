@@ -42,6 +42,10 @@ class MainActivity : ComponentActivity() {
         var urls by remember { mutableStateOf(MonitorStore.load(this)) }
         var newUrl by remember { mutableStateOf("") }
         var interval by remember { mutableStateOf("60") }
+        var editingItem by remember { mutableStateOf<WatchedUrl?>(null) }
+        var editUrl by remember { mutableStateOf("") }
+        var editInterval by remember { mutableStateOf("60") }
+        var deletingItem by remember { mutableStateOf<WatchedUrl?>(null) }
         var running by remember { mutableStateOf(MonitorStore.isRunning(this)) }
         var updateMessage by remember { mutableStateOf("Phiên bản ${BuildConfig.VERSION_NAME}") }
         var releaseUrl by remember { mutableStateOf<String?>(null) }
@@ -170,11 +174,16 @@ class MainActivity : ComponentActivity() {
                                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(item.url, style = MaterialTheme.typography.titleSmall)
                                     Text("${item.lastStatus} · Chu kỳ ${item.intervalSeconds}s", style = MaterialTheme.typography.bodySmall)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         TextButton(onClick = { persist(urls.map { if (it.id == item.id) it.copy(enabled = !it.enabled) else it }) }) {
-                                            Text(if (item.enabled) "Tắt URL" else "Bật URL")
+                                            Text(if (item.enabled) "Tắt" else "Bật")
                                         }
-                                        TextButton(onClick = { persist(urls.filterNot { it.id == item.id }) }) { Text("Xóa") }
+                                        TextButton(onClick = {
+                                            editingItem = item
+                                            editUrl = item.url
+                                            editInterval = item.intervalSeconds.toString()
+                                        }) { Text("Sửa") }
+                                        TextButton(onClick = { deletingItem = item }) { Text("Xóa") }
                                     }
                                 }
                             }
@@ -185,6 +194,43 @@ class MainActivity : ComponentActivity() {
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
+            }
+            editingItem?.let { item ->
+                AlertDialog(
+                    onDismissRequest = { editingItem = null },
+                    title = { Text("Chỉnh sửa URL") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(value = editUrl, onValueChange = { editUrl = it }, label = { Text("Địa chỉ URL") }, singleLine = true)
+                            OutlinedTextField(value = editInterval, onValueChange = { editInterval = it.filter(Char::isDigit) }, label = { Text("Chu kỳ quét (giây)") }, singleLine = true)
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            val normalized = editUrl.trim()
+                            if (normalized.startsWith("https://") || normalized.startsWith("http://")) {
+                                val seconds = (editInterval.toIntOrNull() ?: item.intervalSeconds).coerceIn(10, 86400)
+                                persist(urls.map { if (it.id == item.id) it.copy(url = normalized, intervalSeconds = seconds, lastStatus = "Chưa kiểm tra", lastChecked = 0L) else it })
+                                editingItem = null
+                            }
+                        }) { Text("Lưu") }
+                    },
+                    dismissButton = { TextButton(onClick = { editingItem = null }) { Text("Hủy") } }
+                )
+            }
+            deletingItem?.let { item ->
+                AlertDialog(
+                    onDismissRequest = { deletingItem = null },
+                    title = { Text("Xóa URL này?") },
+                    text = { Text("Bạn có chắc muốn xóa ${item.url} khỏi danh sách theo dõi không?") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            persist(urls.filterNot { it.id == item.id })
+                            deletingItem = null
+                        }) { Text("Xóa") }
+                    },
+                    dismissButton = { TextButton(onClick = { deletingItem = null }) { Text("Hủy") } }
+                )
             }
         }
     }
